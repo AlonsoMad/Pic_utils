@@ -1,6 +1,6 @@
 # Performance validation
 
-Evidence recorded on 2026-11-11.
+Evidence recorded on 2026-11-14 (phase-8 gate).
 
 ## Methodology
 
@@ -16,8 +16,8 @@ uv run pytest tests/perf -q -m slow -s
 ## Evidence
 
 ```
-preview: cold=2799 ms warm=26 ms proxy=1024px source=48MP
-batch: experiments=32 workers=2 peak_rss=2163 MiB ceiling=8192 MiB elapsed=37236 ms
+preview: cold=4321 ms warm=20 ms proxy=1024px source=48MP
+batch: experiments=32 workers=2 peak_rss=2157 MiB ceiling=8192 MiB elapsed=38427 ms
 ```
 
 ## Notes

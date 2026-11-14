@@ -381,7 +381,17 @@ class RunService(QObject):
             )
             for spec in plan
         }
-        workers = self._clamp_workers(request, guard, estimates, log)
+        # Calculate the clamped worker count based on the memory budget.
+        estimate_mb = max(estimates.values()) if estimates else 0
+        clamped_workers = guard.max_workers(estimate_mb)
+        workers = min(request.settings.workers, clamped_workers)
+        if workers < request.settings.workers:
+            log.warning(
+                "worker count clamped from %d to %d due to memory budget (estimate %d MiB)",
+                request.settings.workers,
+                workers,
+                estimate_mb,
+            )
 
         crashed_indices: set[int] = set()
         timed_out_indices: set[int] = set()
@@ -397,7 +407,10 @@ class RunService(QObject):
             on_timeout=timed_out_indices.add,
             on_crash=lambda indices: self._on_crash(indices, crashed_indices, crash_wave),
         )
-        pool = SupervisedPool(callbacks, experiment_timeout_s=request.settings.experiment_timeout_s)
+        pool = SupervisedPool(
+            callbacks,
+            experiment_timeout_s=request.settings.experiment_timeout_s,
+        )
         init = WorkerInit(
             event_queue=_spawn_queue(),
             blocks_dir=str(disk.blocks_dir()),
