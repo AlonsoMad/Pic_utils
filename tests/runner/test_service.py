@@ -446,6 +446,11 @@ def test_worker_count_is_clamped_by_the_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(MemoryGuard, "app_rss_mb", lambda self: 7400)
+    # Admission must not see ambient child RSS (stray workers from earlier
+    # tests still booting, resource trackers): with the app pinned at
+    # 7400 MB, any real child RSS above ~234 MB turns every admission into
+    # "defer" and stalls the run on slow, cold-cache CI machines.
+    monkeypatch.setattr(MemoryGuard, "worker_rss_mb", lambda self, pids=None: {})
     big = source_file.parent / "big.png"
     from pic_utils.io.saver import save_image
 

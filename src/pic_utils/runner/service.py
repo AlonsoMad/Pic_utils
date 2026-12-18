@@ -425,6 +425,7 @@ class RunService(QObject):
         next_index = 0
         recycle_pending = False
         stalled_rebuilt = False
+        force_dispatch = False
         force_killed = False
         counts = {"completed": 0, "failed": 0}
 
@@ -461,7 +462,7 @@ class RunService(QObject):
                         )
                         next_index += 1
                         continue
-                    if admission == "defer":
+                    if admission == "defer" and not force_dispatch:
                         break  # wait for a worker to finish, then re-check
                     task = ExperimentTask(
                         run_id=run_id,
@@ -475,31 +476,26 @@ class RunService(QObject):
                     outstanding[pool.submit(task)] = spec
                     next_index += 1
                     stalled_rebuilt = False
+                    force_dispatch = False
 
                 if not outstanding:
                     # Cancel (graceful or force) ends the run: the remaining
                     # experiments are the cancelled remainder (§8.4).
                     if next_index >= len(plan) or self._cancel_requested.is_set():
                         break
-                    # A deferred dispatch with nothing in flight means idle
-                    # workers hold memory that will never free: recycle once,
-                    # then dispatch anyway rather than deadlocking (§8.6).
-                    admission = guard.admission(estimates[plan[next_index].index])
-                    if (
-                        recycle_pending
-                        or admission == "defer"
-                        or self._should_recycle(guard, workers)
-                    ):
-                        if not stalled_rebuilt:
-                            pool.rebuild()
-                            stalled_rebuilt = True
-                            recycle_pending = False
-                            continue
-                        log.warning(
-                            "experiment %s dispatched despite a deferred admission",
-                            plan[next_index].index,
-                        )
-                    time.sleep(0.05)  # deferred: a worker must finish first
+                    # Nothing is in flight, so a deferred admission can never
+                    # resolve by itself — idle memory holders will not free:
+                    # recycle the pool once, then dispatch anyway rather than
+                    # deadlocking (§8.6).
+                    if not stalled_rebuilt:
+                        pool.rebuild()
+                        stalled_rebuilt = True
+                        continue
+                    log.warning(
+                        "experiment %s dispatched despite a deferred admission",
+                        plan[next_index].index,
+                    )
+                    force_dispatch = True
                     continue
 
                 done, _ = wait(
