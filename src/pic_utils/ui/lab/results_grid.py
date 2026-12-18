@@ -9,10 +9,12 @@ first, then record). Not undoable (FR-UNDO-04).
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from PySide6.QtCore import (
     QAbstractListModel,
+    QEvent,
     QModelIndex,
     QObject,
     QPersistentModelIndex,
@@ -22,7 +24,7 @@ from PySide6.QtCore import (
     Signal,
     SignalInstance,
 )
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtGui import QImage, QKeyEvent, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -34,6 +36,8 @@ from PySide6.QtWidgets import (
 
 from pic_utils.results.trash import SessionTrash
 from pic_utils.runner.manifest import ResultRecord, RunStore
+from pic_utils.ui.widgets.compare_view import CompareView
+from pic_utils.ui.widgets.image_viewer import ImageViewerDialog
 
 if TYPE_CHECKING:
     pass
@@ -169,6 +173,10 @@ class ResultsGridModel(QAbstractListModel):
     def _state(self, result_id: str) -> str | None:
         return self._curation.get(result_id)
 
+    def records(self) -> list[ResultRecord]:
+        """The currently visible records (viewer and A/B compare, §9.4)."""
+        return self._visible_records()
+
     def _pixmap(self, thumb_path: str) -> QPixmap | None:
         pixmap = self._pixmaps.get(thumb_path)
         if pixmap is not None:
@@ -257,8 +265,13 @@ class ResultsGrid(QWidget):
         super().__init__(parent)
         self._store = store
         self._model = ResultsGridModel(store, trash, self)
+        self._viewer: ImageViewerDialog | None = None
+        self._compare: CompareView | None = None
         self._view = QListView(self)
         self._view.setModel(self._model)
+        # The child view consumes `Space` (selection) and `Enter` (activation);
+        # intercept both here so the §9.4 shortcuts always work (FR-RES-06).
+        self._view.installEventFilter(self)
         self._view.setViewMode(QListView.ViewMode.IconMode)
         self._view.setResizeMode(QListView.ResizeMode.Adjust)
         self._view.setUniformItemSizes(True)
@@ -333,6 +346,8 @@ class ResultsGrid(QWidget):
     def retranslate(self) -> None:
         """Set every user-visible string (§15)."""
         self._show_discarded.setText(self.tr("Show discarded"))
+        if self._viewer is not None:
+            self._viewer.setWindowTitle(self.tr("Result"))
 
     def _on_run_selected(self, run_id: str) -> None:
         """Bind the model to the selected run (§13.1 run selector)."""
@@ -355,6 +370,18 @@ class ResultsGrid(QWidget):
     def restore_current(self) -> None:
         self._model.restore(self._view.currentIndex().row())
 
+    def eventFilter(self, watched: object, event: QEvent) -> bool:
+        """Intercept `Enter` (viewer) and `Space` (A/B) on the child view."""
+        if watched is self._view and event.type() == QEvent.Type.KeyPress:
+            key = cast(QKeyEvent, event).key()
+            if key in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
+                self._view_current()
+                return True
+            if key == Qt.Key.Key_Space:
+                self._toggle_compare()
+                return True
+        return False
+
     def keyPressEvent(self, event) -> None:
         key = event.key()
         if key == Qt.Key.Key_A:
@@ -363,8 +390,45 @@ class ResultsGrid(QWidget):
             self.discard_current()
         elif key == Qt.Key.Key_R:
             self.restore_current()
+        elif key in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
+            self._view_current()
+        elif key == Qt.Key.Key_Space:
+            self._toggle_compare()
         else:
             super().keyPressEvent(event)
+
+    # --- viewer and A/B compare (§9.4: `Enter` viewer, `Space` toggle) --------
+
+    def _full_path(self, record: ResultRecord) -> Path:
+        return self._store.run_dir / record.path
+
+    def _view_current(self) -> None:
+        """Open the full-resolution viewer for the current result."""
+        record = self.current_record()
+        if record is None:
+            return
+        if self._viewer is None:
+            self._viewer = ImageViewerDialog(self.tr("Result"), self)
+        self._viewer.set_image_path(self._full_path(record))
+        self._viewer.show()
+        self._viewer.raise_()
+
+    def _toggle_compare(self) -> None:
+        """Toggle the A/B view: current result against the previous one."""
+        records = self._model.records()
+        if len(records) < 2:
+            return
+        row = self._view.currentIndex().row() if self._view.currentIndex().isValid() else 0
+        current = records[row % len(records)]
+        previous = records[(row - 1) % len(records)]
+        if self._compare is None:
+            self._compare = CompareView(self)
+        if self._compare.isVisible():
+            self._compare.swap()
+        else:
+            self._compare.set_images(str(self._full_path(previous)), str(self._full_path(current)))
+            self._compare.show()
+            self._compare.raise_()
 
     # --- internals ------------------------------------------------------------
 

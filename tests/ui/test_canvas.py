@@ -20,6 +20,7 @@ from pic_utils.blocks.registry import BlockRegistry
 from pic_utils.canvas.assets import AssetStore
 from pic_utils.core.errors import CanvasFileError
 from pic_utils.core.image import Image, Mask
+from pic_utils.io import formats
 from pic_utils.io.saver import save_image
 from pic_utils.settings import Settings
 from pic_utils.ui.canvas.asset_tray import AssetTray
@@ -304,11 +305,9 @@ class TestMasks:
 
 
 class TestAssetTray:
-    def test_image_pattern_excludes_unsupported_formats(self) -> None:
+    def test_image_pattern_matches_supported_formats(self) -> None:
         pattern = AssetTray.image_pattern()
-        assert ".bmp" not in pattern
-        assert ".webp" not in pattern
-        assert ".png" in pattern
+        assert all(f"*{suffix}" in pattern for suffix in formats.SUPPORTED_EXTENSIONS)
 
     def test_double_click_emits_path(self, page: CanvasPage, image_paths: list[Path]) -> None:
         received: list[Path] = []

@@ -95,8 +95,8 @@ def test_jpeg_flattens_alpha_onto_white(tmp_path) -> None:
 
 
 def test_unsupported_format_is_rejected(tmp_path) -> None:
-    path = tmp_path / "image.bmp"
-    PILImage.fromarray(fixtures.rgb_gradient()).save(path, format="BMP")
+    path = tmp_path / "image.gif"
+    PILImage.fromarray(fixtures.rgb_gradient()).save(path, format="GIF")
     with pytest.raises(UnsupportedImageError, match="unsupported image format"):
         load_image(path)
 

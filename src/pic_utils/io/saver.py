@@ -80,6 +80,8 @@ def save_image(
 
     destination = Path(path)
     image_format = formats.format_for_path(destination)
+    if image_format not in formats.EXPORT_FORMATS:
+        raise ValueError(f"unsupported image extension: {destination.suffix.lower()}")
     profile = _SRGB_PROFILE if embed_srgb else None
 
     if image_format == "PNG":

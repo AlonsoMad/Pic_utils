@@ -92,6 +92,10 @@ class CompareView(QWidget):
         self._load(self._right, right_path)
         self._update_labels()
 
+    def swap(self) -> None:
+        """Exchange the left and right images (FR-RES-06)."""
+        self._swap_images()
+
     def retranslate(self) -> None:
         """Set every user-visible string (§15)."""
         self._swap.setText(self.tr("Swap"))

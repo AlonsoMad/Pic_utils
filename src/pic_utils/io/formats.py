@@ -2,6 +2,7 @@
 
 This is the only place that maps a filename extension to a Pillow format
 name; the loader trusts the format Pillow detects in the file itself.
+Inputs accept PNG/JPEG/TIFF/BMP/WebP; exports stay PNG/JPEG/TIFF.
 """
 
 from __future__ import annotations
@@ -24,15 +25,21 @@ SUPPORTED_EXTENSIONS: dict[str, str] = {
     ".jpeg": "JPEG",
     ".tif": "TIFF",
     ".tiff": "TIFF",
+    ".bmp": "BMP",
+    ".webp": "WEBP",
 }
 
 SUPPORTED_FORMATS: frozenset[str] = frozenset(SUPPORTED_EXTENSIONS.values())
+
+# The saver's contract (§4): results are written as PNG/JPEG/TIFF only.
+EXPORT_FORMATS: frozenset[str] = frozenset({"PNG", "JPEG", "TIFF"})
 
 
 def format_for_path(path: str | Path) -> str:
     """Return the Pillow format for ``path``'s extension.
 
-    Raises ``ValueError`` when the extension is not one of PNG/JPEG/TIFF.
+    Raises ``ValueError`` when the extension is not one of
+    PNG/JPEG/TIFF/BMP/WebP.
     """
     suffix = Path(path).suffix.lower()
     try:

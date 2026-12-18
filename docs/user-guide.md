@@ -199,6 +199,8 @@ to subsequent operations.
 | Ctrl+, | Settings |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo (Canvas) |
 | A / D / R | Accept / discard / restore result (Lab grid) |
+| Enter | Open the selected result at full resolution (Lab grid) |
+| Space | Toggle the A/B compare of two results (Lab grid) |
 | Arrow keys | Nudge selected canvas layers |
 | Delete / Backspace | Delete selected canvas layers |
 

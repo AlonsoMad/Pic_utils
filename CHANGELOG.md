@@ -33,6 +33,9 @@ canvas and exported (Canvas mode).
   `block.invalid_output`, `block.timeout`, `worker.crashed`).
 - **Packaging**: `uv`-managed project, `pic-utils` / `python -m pic_utils`
   entry points, English/Spanish UI with restart-free language switching.
+- **CI quality gate**: tests run with coverage in CI and the build fails
+  below 90% coverage or on any failing test; deploys are blocked until the
+  whole matrix is green.
 
 ### Changed (intentional behavior changes from the legacy `pic_utils.py`)
 
@@ -51,6 +54,11 @@ modernization plan:
   math-heavy ops.
 - Fixed legacy crash paths: `double_exposure` broadcast error on mismatched
   image sizes, and modulo-by-zero when a randomly chosen module was 0.
+- Sources accept BMP and WebP as documented; previously only PNG/JPEG/TIFF
+  loaded, so a BMP source failed the preview pane and was skipped by runs.
+- The results grid wires the §9.4 shortcuts: `Enter` opens the selected
+  result in the full-resolution viewer and `Space` toggles the A/B compare;
+  both existed as widgets and spec'd gestures but were never connected.
 - Per-superpixel mean and per-cluster copies are vectorized; peak memory of
   the segmentation path no longer scales as N × H×W×3.
 - The legacy single-file module was replaced by the `src/pic_utils/` package;
