@@ -240,6 +240,32 @@ def test_mask_does_not_advance_the_chain() -> None:
     assert np.array_equal(output.layers[0].image.rgb, expected.rgb)
 
 
+def test_mask_sink_collects_mask_outputs() -> None:
+    pipeline = Pipeline(
+        steps=(
+            PipelineStep(
+                id="mask",
+                block="channel_mask",
+                params={"channel": "R", "low": 0, "high": 128},
+            ),
+            PipelineStep(id="perm", block="channel_permute", params={"order": "bgr"}),
+        )
+    )
+    source = source_rgb()
+    sink: dict[str, Mask] = {}
+    execute_pipeline(pipeline, SNAPSHOT, source, None, experiment(), mask_sink=sink)
+    expected = channel_mask(source, channel="R", low=0, high=128)
+    assert set(sink) == {"mask"}
+    assert np.array_equal(sink["mask"].data, expected.data)
+
+
+def test_mask_sink_ignores_bypassed_steps() -> None:
+    pipeline = Pipeline(steps=(PipelineStep(id="mask", block="channel_mask", bypass=True),))
+    sink: dict[str, Mask] = {}
+    execute_pipeline(pipeline, SNAPSHOT, source_rgb(), None, experiment(), mask_sink=sink)
+    assert sink == {}
+
+
 def test_bypass_passes_the_source_through() -> None:
     pipeline = Pipeline(steps=(PipelineStep(id="a", block="channel_permute", bypass=True),))
     source = source_rgb()

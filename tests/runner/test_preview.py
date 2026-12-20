@@ -24,7 +24,9 @@ def source_png(tmp_path: Path) -> Path:
     return path
 
 
-def _request(source: Path, pipeline: dict, generation: int = 1) -> PreviewRequest:
+def _request(
+    source: Path, pipeline: dict, generation: int = 1, up_to_step: str | None = None
+) -> PreviewRequest:
     return PreviewRequest(
         generation=generation,
         pipeline=pipeline,
@@ -33,6 +35,7 @@ def _request(source: Path, pipeline: dict, generation: int = 1) -> PreviewReques
         second_path=None,
         proxy_long_side=32,
         seed=1,
+        up_to_step=up_to_step,
     )
 
 
@@ -81,6 +84,56 @@ class TestServeRequest:
         response = serve_request(_request(source_png, pipeline))
         assert response.error is None
         assert response.layers >= 1
+        assert response.output_kind == "layers"
+
+    def test_up_to_step_truncates_the_chain(self, source_png: Path) -> None:
+        steps = [
+            {"id": "a", "block": "channel_permute", "params": {"order": "bgr"}},
+            {"id": "b", "block": "channel_permute", "params": {"order": "bgr"}},
+        ]
+        truncated = serve_request(_request(source_png, {"steps": steps}, up_to_step="a"))
+        single = serve_request(_request(source_png, {"steps": steps[:1]}))
+        assert truncated.error is None and single.error is None
+        assert truncated.png_bytes == single.png_bytes
+        assert truncated.output_kind == "image"
+
+    def test_selected_mask_step_renders_the_mask(self, source_png: Path) -> None:
+        import cv2
+
+        pipeline = {
+            "steps": [
+                {
+                    "id": "m",
+                    "block": "channel_mask",
+                    "params": {"channel": "R", "low": 0, "high": 128},
+                }
+            ]
+        }
+        response = serve_request(_request(source_png, pipeline, up_to_step="m"))
+        assert response.error is None
+        assert response.output_kind == "mask"
+        array = cv2.imdecode(
+            np.frombuffer(response.png_bytes, dtype=np.uint8), cv2.IMREAD_UNCHANGED
+        )
+        assert array.ndim == 2  # a grayscale mask plane, not an RGB image
+        assert set(np.unique(array)) <= {0, 255}
+
+    def test_chain_ending_in_mask_still_previews_the_image(self, source_png: Path) -> None:
+        # Without an explicit selection, a trailing mask step must not change
+        # what the preview shows: batch runs of this chain produce the image.
+        pipeline = {
+            "steps": [
+                {"id": "p", "block": "channel_permute", "params": {"order": "bgr"}},
+                {"id": "m", "block": "channel_mask"},
+            ]
+        }
+        response = serve_request(_request(source_png, pipeline))
+        assert response.error is None
+        assert response.output_kind == "image"
+        import cv2
+
+        array = cv2.imdecode(np.frombuffer(response.png_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+        assert array.ndim == 3
 
 
 @pytest.fixture
@@ -126,3 +179,16 @@ class TestPreviewPane:
         pane.restart()
         assert pane._client is not None
         pane.shutdown()
+
+    def test_caption_describes_the_rendered_output(self, pane, qtbot, source_png: Path) -> None:
+        pane.request(
+            {"steps": [{"id": "m", "block": "channel_mask"}]},
+            str(source_png),
+            up_to_step="m",
+        )
+        qtbot.waitUntil(lambda: not pane._caption.isHidden(), timeout=10_000)
+        assert pane._caption.text() == "Mask output"
+
+    def test_caption_hidden_on_placeholder(self, pane) -> None:
+        pane.request({"steps": []}, None)
+        assert pane._caption.isHidden()

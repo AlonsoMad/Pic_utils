@@ -56,6 +56,9 @@ class PreviewPane(QWidget):
         self._image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._spinner = QLabel(self)
         self._spinner.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._caption = QLabel(self)
+        self._caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._caption.hide()
         self._error = QLabel(self)
         self._error.setWordWrap(True)
         self._error.hide()
@@ -66,6 +69,7 @@ class PreviewPane(QWidget):
 
         layout = QVBoxLayout(self)
         layout.addLayout(self._stack, 1)
+        layout.addWidget(self._caption)
         layout.addWidget(self._error)
 
         self._generation = 0
@@ -73,6 +77,9 @@ class PreviewPane(QWidget):
         self._source: str | None = None
         self._second: str | None = None
         self._seed: int = 0
+        self._up_to_step: str | None = None
+        self._caption_kind = "image"
+        self._caption_layers = 1
 
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
@@ -93,12 +100,18 @@ class PreviewPane(QWidget):
         source_path: str | None,
         second_path: str | None = None,
         seed: int = 0,
+        up_to_step: str | None = None,
     ) -> None:
-        """Queue a preview; debounced, latest-wins (§14)."""
+        """Queue a preview; debounced, latest-wins (§14).
+
+        ``up_to_step`` truncates the chain after that step id so the pane
+        shows the selected step's output (image, mask, or first layer).
+        """
         self._pipeline = pipeline
         self._source = source_path
         self._second = second_path
         self._seed = seed
+        self._up_to_step = up_to_step
         if source_path is None or not pipeline.get("steps"):
             self._show_placeholder()
             return
@@ -115,13 +128,27 @@ class PreviewPane(QWidget):
         """Set every user-visible string (§15)."""
         self._spinner.setText(self.tr("Rendering preview…"))
         self._image.setText(self.tr("No preview"))
+        self._apply_caption(self._caption_kind, self._caption_layers)
 
     # --- internals ------------------------------------------------------------
+
+    def _apply_caption(self, kind: str, layers: int) -> None:
+        """Caption what the rendered PNG actually shows."""
+        self._caption_kind = kind
+        self._caption_layers = layers
+        if kind == "mask":
+            text = self.tr("Mask output")
+        elif kind == "layers":
+            text = self.tr("Layer 1 of %1").replace("%1", str(layers))
+        else:
+            text = self.tr("Image output")
+        self._caption.setText(text)
 
     def _show_placeholder(self) -> None:
         self._debounce.stop()
         self._generation += 1  # invalidate any in-flight render
         self._stack.setCurrentWidget(self._image)
+        self._caption.hide()
         self._error.hide()
 
     def _send(self) -> None:
@@ -136,6 +163,7 @@ class PreviewPane(QWidget):
             second_path=self._second,
             proxy_long_side=self._proxy_long_side,
             seed=self._seed,
+            up_to_step=self._up_to_step,
         )
         self._stack.setCurrentWidget(self._spinner)
         self._client.submit(request)
@@ -145,6 +173,7 @@ class PreviewPane(QWidget):
             return  # stale generation: latest wins (§14)
         if response.error is not None:
             self._stack.setCurrentWidget(self._image)
+            self._caption.hide()
             self._error.setText(response.error)
             self._error.show()
             self.preview_failed.emit(response.error)
@@ -152,10 +181,13 @@ class PreviewPane(QWidget):
         assert response.png_bytes is not None
         image = QImage.fromData(response.png_bytes)
         if image.isNull():
+            self._caption.hide()
             self._error.setText(self.tr("The preview returned an unreadable image"))
             self._error.show()
             return
         self._error.hide()
         self._stack.setCurrentWidget(self._image)
         self._image.setPixmap(QPixmap.fromImage(image))
+        self._apply_caption(response.output_kind, response.layers)
+        self._caption.show()
         self.preview_updated.emit(response.generation, response.elapsed_ms)

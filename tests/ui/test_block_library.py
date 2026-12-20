@@ -7,13 +7,17 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import Qt
 
+from pic_utils.blocks.api import OutputKind
 from pic_utils.blocks.registry import BlockRegistry
 from pic_utils.ui.lab.block_library import (
+    _ALL_CATEGORIES,
     ROLE_BLOCK_DEF,
+    ROLE_OUTPUT,
     BlockLibraryModel,
     BlockLibraryPanel,
     BlockLibraryProxy,
 )
+from pic_utils.ui.widgets.kind_badge import KindBadgeDelegate
 
 USER_BLOCK_OK = """
 from typing import Annotated
@@ -112,6 +116,16 @@ class TestProxy:
         proxy.set_search("")
         assert proxy.rowCount() == total
 
+    def test_all_categories_label_means_no_filter(self, registry: BlockRegistry) -> None:
+        model = BlockLibraryModel(registry)
+        proxy = BlockLibraryProxy()
+        proxy.setSourceModel(model)
+        total = proxy.rowCount()
+        proxy.set_category_label("sharpen")
+        assert proxy.rowCount() == 1
+        proxy.set_category_label(_ALL_CATEGORIES)
+        assert proxy.rowCount() == total
+
 
 class TestPanel:
     def test_activation_emits_block_name(self, panel: BlockLibraryPanel, qtbot: object) -> None:
@@ -178,3 +192,84 @@ class TestPanel:
         panel.retranslate()
         assert panel._search.placeholderText()
         assert panel._reload.text()
+
+    def test_combo_all_entry_restores_all_rows(self, panel: BlockLibraryPanel) -> None:
+        total = panel._proxy.rowCount()
+        panel._category.setCurrentText("sharpen")
+        assert panel._proxy.rowCount() == 1
+        panel._category.setCurrentIndex(0)  # the "—all—" entry
+        assert panel._proxy.rowCount() == total
+
+    def test_reload_resyncs_category_filter(
+        self, panel: BlockLibraryPanel, registry: BlockRegistry
+    ) -> None:
+        """A hot reload that removes the selected category must not leave the
+        list filtering by a label the combo no longer shows."""
+        panel._category.setCurrentText("sharpen")
+        assert panel._proxy.rowCount() == 1
+        (registry.user_blocks_dir / "good.py").unlink()
+        panel.reload_now()
+        assert panel._category.currentText() == _ALL_CATEGORIES
+        assert panel._proxy.rowCount() == panel._model.rowCount()
+
+    def test_output_kind_role_and_tooltip(self, registry: BlockRegistry) -> None:
+        model = BlockLibraryModel(registry)
+
+        def row_of(name: str) -> int:
+            return next(
+                row
+                for row in range(model.rowCount())
+                if model.data(model.index(row, 0), Qt.ItemDataRole.DisplayRole) == name
+            )
+
+        image_index = model.index(row_of("channel_permute"), 0)
+        assert model.data(image_index, ROLE_OUTPUT) is OutputKind.IMAGE
+        tooltip = model.data(image_index, Qt.ItemDataRole.ToolTipRole)
+        assert "image" in tooltip and "filter" in tooltip
+
+        mask_index = model.index(row_of("channel_mask"), 0)
+        assert model.data(mask_index, ROLE_OUTPUT) is OutputKind.MASK
+        tooltip = model.data(mask_index, Qt.ItemDataRole.ToolTipRole)
+        assert "mask" in tooltip and "side input" in tooltip
+
+        layers_index = model.index(row_of("permutation_grid"), 0)
+        assert model.data(layers_index, ROLE_OUTPUT) is OutputKind.LAYERS
+        tooltip = model.data(layers_index, Qt.ItemDataRole.ToolTipRole)
+        assert "layers" in tooltip and "terminal" in tooltip
+
+    def test_view_uses_kind_badge_delegate(self, panel: BlockLibraryPanel) -> None:
+        assert isinstance(panel._view.itemDelegate(), KindBadgeDelegate)
+
+    def test_delegate_paints_badges_through_the_proxy(
+        self, registry: BlockRegistry, qtbot: object
+    ) -> None:
+        """Role values round-trip through QVariant as plain strings; the
+        delegate must still recognize them and paint the colored badges."""
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QImage, QPainter
+        from PySide6.QtWidgets import QListView
+
+        model = BlockLibraryModel(registry)
+        proxy = BlockLibraryProxy()
+        proxy.setSourceModel(model)
+        view = QListView()
+        qtbot.addWidget(view)  # type: ignore[attr-defined]
+        view.setModel(proxy)
+        view.setItemDelegate(KindBadgeDelegate(ROLE_OUTPUT, view))
+        view.resize(300, 200)
+
+        image = QImage(300, 200, QImage.Format.Format_RGB32)
+        image.fill(0xFF202020)
+        painter = QPainter(image)
+        view.render(painter, QPoint())
+        painter.end()
+
+        def has_amber_badge() -> bool:
+            for y in range(image.height()):
+                for x in range(image.width()):
+                    color = image.pixelColor(x, y)
+                    if color.red() > 180 and 120 < color.green() < 200 and color.blue() < 110:
+                        return True
+            return False
+
+        assert has_amber_badge()  # the "mask" badge of brightness_mask etc.

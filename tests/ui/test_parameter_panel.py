@@ -210,3 +210,48 @@ class TestParameterPanel:
         step_id = model.add_step("channel_mask")
         panel.show_step(step_id)
         assert panel._sweep_payload("channel") == ("R", "G", "B", "L")
+
+
+class TestOutputKindHeader:
+    def test_header_hidden_without_selection(self, panel: ParameterPanel) -> None:
+        panel.show_step(None)
+        assert panel._header.isHidden()
+
+    def test_header_names_image_kind(self, panel: ParameterPanel, model: PipelineModel) -> None:
+        step_id = model.add_step("channel_permute")
+        panel.show_step(step_id)
+        assert not panel._header.isHidden()
+        text = panel._header.text()
+        assert "channel_permute" in text
+        assert "image" in text and "filter" in text
+
+    def test_header_names_mask_kind(self, panel: ParameterPanel, model: PipelineModel) -> None:
+        step_id = model.add_step("channel_mask")
+        panel.show_step(step_id)
+        text = panel._header.text()
+        assert "channel_mask" in text
+        assert "mask" in text and "side input" in text
+
+    def test_header_names_layers_kind(self, panel: ParameterPanel, model: PipelineModel) -> None:
+        step_id = model.add_step("permutation_grid")
+        panel.show_step(step_id)
+        text = panel._header.text()
+        assert "permutation_grid" in text
+        assert "layers" in text and "terminal" in text
+
+    def test_header_tooltip_carries_description(
+        self, panel: ParameterPanel, model: PipelineModel
+    ) -> None:
+        step_id = model.add_step("channel_permute")
+        panel.show_step(step_id)
+        definition = model.snapshot().get("channel_permute")
+        assert panel._header.toolTip() == definition.description
+
+    def test_header_hidden_after_clearing_selection(
+        self, panel: ParameterPanel, model: PipelineModel
+    ) -> None:
+        step_id = model.add_step("channel_permute")
+        panel.show_step(step_id)
+        assert not panel._header.isHidden()
+        panel.show_step(None)
+        assert panel._header.isHidden()

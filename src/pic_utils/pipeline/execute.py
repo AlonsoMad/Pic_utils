@@ -41,8 +41,14 @@ def execute_pipeline(
     source: Image,
     second: Image | None,
     experiment: ExperimentSpec,
+    *,
+    mask_sink: dict[str, Mask] | None = None,
 ) -> PipelineOutput:
-    """Run ``pipeline`` on ``source`` with the experiment's parameters."""
+    """Run ``pipeline`` on ``source`` with the experiment's parameters.
+
+    ``mask_sink`` optionally collects every mask a step produces, keyed by
+    step id (the preview uses it to render a selected mask step's output).
+    """
     current = source
     masks: dict[str, Mask] = {}
     for step in pipeline.steps:
@@ -56,6 +62,8 @@ def execute_pipeline(
             current = _propagate_alpha(result, current)  # type: ignore[arg-type]
         elif definition.output is OutputKind.MASK:
             masks[step.id] = result  # type: ignore[assignment]
+            if mask_sink is not None:
+                mask_sink[step.id] = result  # type: ignore[assignment]
         else:
             return PipelineOutput(layers=tuple(result))  # type: ignore[arg-type]
     return PipelineOutput(layers=(Layer(current),))

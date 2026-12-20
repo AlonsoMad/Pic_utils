@@ -41,6 +41,7 @@ from pic_utils.ui.lab.commands import (
     MoveStepCommand,
     RemoveStepCommand,
 )
+from pic_utils.ui.widgets.kind_badge import KindBadgeDelegate, kind_hint, kind_label
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -53,6 +54,7 @@ ROLE_STEP_ID = Qt.ItemDataRole.UserRole
 ROLE_BLOCK_NAME = Qt.ItemDataRole.UserRole + 1
 ROLE_BYPASS = Qt.ItemDataRole.UserRole + 2
 ROLE_ISSUES = Qt.ItemDataRole.UserRole + 3
+ROLE_OUTPUT = Qt.ItemDataRole.UserRole + 4
 
 _MIME_TYPE = "application/x-pic-utils-steps"
 _ERROR_COLOR = QColor(200, 60, 60)
@@ -123,6 +125,18 @@ class PipelineModel(QAbstractListModel):
             return step.bypass
         if role == ROLE_ISSUES:
             return [issue for issue in self._issues if issue.step_id == step.id]
+        if role == ROLE_OUTPUT:
+            snapshot = self._snapshot_provider()
+            if step.block in snapshot:
+                return snapshot.get(step.block).output
+            return None
+        if role == Qt.ItemDataRole.ToolTipRole:
+            snapshot = self._snapshot_provider()
+            if step.block in snapshot:
+                definition = snapshot.get(step.block)
+                kind = definition.output
+                return f"{definition.description}\n{kind_label(kind)} — {kind_hint(kind)}"
+            return None
         if role == Qt.ItemDataRole.ForegroundRole:
             worst = self._worst_severity(step.id)
             if worst == "error":
@@ -388,6 +402,7 @@ class PipelineEditorPanel(QWidget):
         self._view.setSelectionMode(QListView.SelectionMode.SingleSelection)
         self._view.setDragDropMode(QListView.DragDropMode.InternalMove)
         self._view.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self._view.setItemDelegate(KindBadgeDelegate(ROLE_OUTPUT, self._view))
         self._view.selectionModel().currentChanged.connect(self._on_current_changed)
 
         self._remove_button = QToolButton(self)
