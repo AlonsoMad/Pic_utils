@@ -306,6 +306,51 @@ class TestPreviewClient:
         finally:
             client.shutdown()
 
+    def test_shutdown_joins_the_reader_thread(self) -> None:
+        client = PreviewClient(lambda response: None)
+        client.start()
+        reader = client._reader
+        assert reader is not None and reader.is_alive()
+        client.shutdown()
+        assert not reader.is_alive(), "reader thread still running after shutdown"
+        assert client._reader is None
+
+    def test_restart_stops_the_old_reader(self) -> None:
+        client = PreviewClient(lambda response: None)
+        try:
+            client.start()
+            old_reader = client._reader
+            assert old_reader is not None
+            client.restart()
+            assert not old_reader.is_alive(), "old reader still running after restart"
+            new_reader = client._reader
+            assert new_reader is not None and new_reader is not old_reader
+            assert new_reader.is_alive()
+        finally:
+            client.shutdown()
+
+    def test_repeated_restarts_leak_no_readers(self) -> None:
+        # Track only this client's readers: other tests may abandon their
+        # own clients, and those threads are not this client's business.
+        client = PreviewClient(lambda response: None)
+        readers: list[threading.Thread] = []
+        try:
+            client.start()
+            readers.append(client._reader)
+            for _ in range(3):
+                client.restart()
+                readers.append(client._reader)
+            assert all(reader is not None for reader in readers)
+            assert all(not reader.is_alive() for reader in readers[:-1]), (
+                "superseded readers still running after restart"
+            )
+            assert readers[-1].is_alive()
+        finally:
+            client.shutdown()
+        assert all(not reader.is_alive() for reader in readers), (
+            "reader threads still alive after shutdown"
+        )
+
 
 # serve_request itself is covered by the tests above end to end; assert the
 # response contract once more on the direct call for the generation field.

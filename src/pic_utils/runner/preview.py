@@ -237,6 +237,7 @@ class PreviewClient:
         self._response_queue: Any = None
         self._process: Any = None
         self._reader: threading.Thread | None = None
+        self._reader_stop: threading.Event | None = None
         self._ready: Any = None
         self._lock = threading.Lock()
         self._closed = False
@@ -255,8 +256,12 @@ class PreviewClient:
             daemon=True,
         )
         self._process.start()
+        self._reader_stop = threading.Event()
         self._reader = threading.Thread(
-            target=self._read_loop, name="pic-utils-preview", daemon=True
+            target=self._read_loop,
+            args=(self._reader_stop,),
+            name="pic-utils-preview",
+            daemon=True,
         )
         self._reader.start()
 
@@ -266,6 +271,7 @@ class PreviewClient:
             if self._closed:
                 return
             if self._process is None or not self._process.is_alive():
+                self._join_reader()
                 self._shutdown_process()
                 self.start()
             assert self._request_queue is not None
@@ -276,6 +282,7 @@ class PreviewClient:
         with self._lock:
             if self._closed:
                 return
+            self._join_reader()
             self._shutdown_process()
             self.start()
 
@@ -284,6 +291,22 @@ class PreviewClient:
         with self._lock:
             self._closed = True
             self._shutdown_process()
+            self._join_reader()
+
+    def _join_reader(self) -> None:
+        """Stop the current reader thread and wait for it to exit.
+
+        Without this, every ``start()`` (restart, dead-process recovery)
+        leaked the previous reader: it kept polling whichever queue
+        ``self._response_queue`` pointed at, so threads accumulated until
+        Qt aborted on thread destruction.
+        """
+        if self._reader_stop is not None:
+            self._reader_stop.set()
+        reader = self._reader
+        if reader is not None and reader.is_alive() and reader is not threading.current_thread():
+            reader.join(timeout=2.0)
+        self._reader = None
 
     def _shutdown_process(self) -> None:
         if self._request_queue is not None:
@@ -297,8 +320,8 @@ class PreviewClient:
         self._process = None
         self._request_queue = None
 
-    def _read_loop(self) -> None:
-        while not self._closed:
+    def _read_loop(self, stop: threading.Event) -> None:
+        while not stop.is_set() and not self._closed:
             try:
                 assert self._response_queue is not None
                 response = self._response_queue.get(timeout=0.5)
