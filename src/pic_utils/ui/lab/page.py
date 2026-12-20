@@ -63,6 +63,7 @@ class LabPage(QWidget):
             RunStore(self._settings.results_root, "pending"), self._trash, self
         )
         self._run_controls = RunControls(self._plan_count_provider, self)
+        self._preview_step_id: str | None = None
 
         self._build_layout()
         self._service = RunService(self)
@@ -72,6 +73,9 @@ class LabPage(QWidget):
     # --- layout (§13.1 splitters) --------------------------------------------
 
     def _build_layout(self) -> None:
+        # Room for a block name plus its output-kind badge (§13.2).
+        self._library.setMinimumWidth(300)
+
         center = QSplitter(Qt.Orientation.Vertical)
         center.addWidget(self._editor)
         center.addWidget(self._preview)
@@ -121,6 +125,7 @@ class LabPage(QWidget):
         self._library.block_activated.connect(self._editor.add_block)
         self._library.reload_errors.connect(self._on_reload_errors)
         self._editor.step_selected.connect(self._parameters.show_step)
+        self._editor.step_selected.connect(self._on_step_selected)
         self._editor.model().pipeline_changed.connect(lambda _p: self._on_pipeline_changed())
 
         self._parameters.param_edited.connect(lambda *_: self._on_pipeline_changed())
@@ -144,6 +149,11 @@ class LabPage(QWidget):
 
     # --- slots ----------------------------------------------------------------
 
+    def _on_step_selected(self, step_id: str) -> None:
+        """Selection drives the preview: show that step's output (§13.5)."""
+        self._preview_step_id = step_id or None
+        self._request_preview()
+
     def _on_pipeline_changed(self) -> None:
         """Pipeline, parameters, or sources changed: preview + plan refresh."""
         self._request_preview()
@@ -156,6 +166,7 @@ class LabPage(QWidget):
             self._editor.model().pipeline.to_dict(),
             str(sources[0]) if sources else None,
             str(second) if second is not None else None,
+            up_to_step=self._preview_step_id,
         )
 
     def _plan_count_provider(self, config: object) -> int | None:

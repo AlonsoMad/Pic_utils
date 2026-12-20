@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from pic_utils.blocks.api import (
+    BlockDef,
     Choice,
     FloatRange,
     IntRange,
@@ -31,6 +32,7 @@ from pic_utils.blocks.api import (
 )
 from pic_utils.pipeline.model import PipelineStep
 from pic_utils.ui.lab.commands import SetMaskBindingCommand, SetParamCommand
+from pic_utils.ui.widgets.kind_badge import kind_hint, kind_label
 from pic_utils.ui.widgets.param_widgets import make_param_widget
 
 if TYPE_CHECKING:
@@ -73,8 +75,13 @@ class ParameterPanel(QWidget):
 
         self._form = QFormLayout()
         self._form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self._header = QLabel(self)
+        self._header.setWordWrap(True)
+        self._header.hide()
+        self._header_def: BlockDef | None = None
         self._empty = QLabel(self)
         layout = QVBoxLayout(self)
+        layout.addWidget(self._header)
         layout.addLayout(self._form)
         layout.addWidget(self._empty)
         self.retranslate()
@@ -120,6 +127,7 @@ class ParameterPanel(QWidget):
     def retranslate(self) -> None:
         """Set every user-visible string (§15)."""
         self._empty.setText(self.tr("Select a step to edit its parameters"))
+        self._set_header(self._header_def)
 
     # --- internals ------------------------------------------------------------
 
@@ -128,6 +136,7 @@ class ParameterPanel(QWidget):
             self._form.removeRow(0)
         self._widgets.clear()
         self._empty.setVisible(self._step_id is None)
+        self._set_header(None)
         if self._step_id is None:
             return
         step = self._model.step(self._step_id)
@@ -135,10 +144,22 @@ class ParameterPanel(QWidget):
             self._empty.setVisible(True)
             return
         definition = self._model.snapshot().get(step.block)
+        self._set_header(definition)
         for param in definition.params:
             if param.kind is ParamKind.IMAGE:
                 continue  # chain input / second image: injected by the executor
             self._form.addRow(self._label(param), self._field(param, step))
+
+    def _set_header(self, definition: BlockDef | None) -> None:
+        """Name the selected block's output kind and its role in the chain."""
+        self._header_def = definition
+        if definition is None:
+            self._header.hide()
+            return
+        kind = definition.output
+        self._header.setText(f"{definition.name} · {kind_label(kind)} — {kind_hint(kind)}")
+        self._header.setToolTip(definition.description)
+        self._header.show()
 
     def _label(self, param: ParamDef) -> QLabel:
         label = QLabel(str(param.name))

@@ -140,6 +140,17 @@ class TestDataRoles:
 
     def test_display_role_none_for_unhandled(self, model: PipelineModel) -> None:
         model.add_step("overlay")
+        # Truly unhandled roles still return None.
+        assert model.data(model.index(0, 0), Qt.ItemDataRole.WhatsThisRole) is None
+
+    def test_tooltip_role_describes_the_block(self, model: PipelineModel) -> None:
+        model.add_step("overlay")
+        tooltip = model.data(model.index(0, 0), Qt.ItemDataRole.ToolTipRole)
+        assert isinstance(tooltip, str)
+        assert "image" in tooltip and "filter" in tooltip
+
+    def test_tooltip_role_none_for_unknown_block(self, model: PipelineModel) -> None:
+        model.add_step("no-such-block")
         assert model.data(model.index(0, 0), Qt.ItemDataRole.ToolTipRole) is None
 
 

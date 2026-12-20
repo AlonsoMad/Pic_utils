@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from pic_utils.core.image import Image
+from pic_utils.core.image import Image, Mask
 from pic_utils.io.loader import load_image
 from pic_utils.pipeline.execute import execute_pipeline
 from pic_utils.pipeline.model import ExperimentSpec
@@ -31,7 +31,11 @@ _STOP = None  # sentinel: shut the server down
 
 @dataclass(frozen=True)
 class PreviewRequest:
-    """One preview render request (§14)."""
+    """One preview render request (§14).
+
+    ``up_to_step`` truncates the chain after that step id, so the preview
+    shows the selected step's output instead of the whole pipeline's.
+    """
 
     generation: int
     pipeline: dict  # serialized Pipeline
@@ -40,24 +44,30 @@ class PreviewRequest:
     second_path: str | None
     proxy_long_side: int
     seed: int
+    up_to_step: str | None = None
 
 
 @dataclass(frozen=True)
 class PreviewResponse:
-    """One preview render result (§14)."""
+    """One preview render result (§14).
+
+    ``output_kind`` is ``"image"``, ``"mask"``, or ``"layers"`` — what the
+    rendered PNG actually shows, so the pane can caption it.
+    """
 
     generation: int
     png_bytes: bytes | None
     error: str | None
     elapsed_ms: int
     layers: int
+    output_kind: str = "image"
 
 
 def serve_request(request: PreviewRequest) -> PreviewResponse:
     """Execute one preview request; never raises (errors go in the response)."""
     started = time.perf_counter()
     try:
-        png, layers = _render(request)
+        png, layers, kind = _render(request)
     except Exception as error:
         return PreviewResponse(
             generation=request.generation,
@@ -72,6 +82,7 @@ def serve_request(request: PreviewRequest) -> PreviewResponse:
         error=None,
         elapsed_ms=int((time.perf_counter() - started) * 1000.0),
         layers=layers,
+        output_kind=kind,
     )
 
 
@@ -108,9 +119,9 @@ def _proxy_image(image: Image, long_side: int) -> Image:
     return image.resized(width, height)
 
 
-def _render(request: PreviewRequest) -> tuple[bytes, int]:
-
-    from pic_utils.pipeline.model import Pipeline
+def _render(request: PreviewRequest) -> tuple[bytes, int, str]:
+    from pic_utils.blocks.api import OutputKind
+    from pic_utils.pipeline.model import Pipeline, PipelineStep
 
     snapshot = _snapshot_for(request.snapshot_dir)
     source = _load_cached(request.source_path, _proxy_cache, request.proxy_long_side)
@@ -120,12 +131,46 @@ def _render(request: PreviewRequest) -> tuple[bytes, int]:
         else _load_cached(request.second_path, _proxy_cache, request.proxy_long_side)
     )
     pipeline = Pipeline.from_dict(request.pipeline)
+    selected: PipelineStep | None = None
+    if request.up_to_step is not None:
+        for index, step in enumerate(pipeline.steps):
+            if step.id == request.up_to_step:
+                selected = step
+                pipeline = Pipeline(pipeline.steps[: index + 1])
+                break
     experiment = ExperimentSpec(
         index=0, source_index=0, params={}, seed=request.seed, label="preview"
     )
-    output = execute_pipeline(pipeline, snapshot, source, second, experiment)
+    mask_sink: dict[str, Mask] = {}
+    output = execute_pipeline(pipeline, snapshot, source, second, experiment, mask_sink=mask_sink)
+    kind = "image"
+    if pipeline.steps:
+        last = pipeline.steps[-1]
+        if not last.bypass and last.block in snapshot:
+            definition = snapshot.get(last.block)
+            if definition.output is OutputKind.LAYERS:
+                kind = "layers"
+            elif (
+                definition.output is OutputKind.MASK
+                and selected is not None
+                and selected.id == last.id
+                and last.id in mask_sink
+            ):
+                # Only an explicitly selected mask step renders its mask; a
+                # chain that merely ends with a mask step still previews the
+                # image, matching what a batch run would produce.
+                return _encode_mask_png(mask_sink[last.id]), 1, "mask"
     first = output.layers[0].image
-    return _encode_png(first), len(output.layers)
+    return _encode_png(first), len(output.layers), kind
+
+
+def _encode_mask_png(mask: Mask) -> bytes:
+    import cv2
+
+    ok, buffer = cv2.imencode(".png", mask.data)
+    if not ok:  # pragma: no cover - imencode only fails on bad arrays
+        raise ValueError("could not encode the mask preview to PNG")
+    return buffer.tobytes()
 
 
 def _encode_png(image: Image) -> bytes:
@@ -237,6 +282,7 @@ class PreviewClient:
         self._response_queue: Any = None
         self._process: Any = None
         self._reader: threading.Thread | None = None
+        self._reader_stop: threading.Event | None = None
         self._ready: Any = None
         self._lock = threading.Lock()
         self._closed = False
@@ -255,8 +301,12 @@ class PreviewClient:
             daemon=True,
         )
         self._process.start()
+        self._reader_stop = threading.Event()
         self._reader = threading.Thread(
-            target=self._read_loop, name="pic-utils-preview", daemon=True
+            target=self._read_loop,
+            args=(self._reader_stop,),
+            name="pic-utils-preview",
+            daemon=True,
         )
         self._reader.start()
 
@@ -266,6 +316,7 @@ class PreviewClient:
             if self._closed:
                 return
             if self._process is None or not self._process.is_alive():
+                self._join_reader()
                 self._shutdown_process()
                 self.start()
             assert self._request_queue is not None
@@ -276,6 +327,7 @@ class PreviewClient:
         with self._lock:
             if self._closed:
                 return
+            self._join_reader()
             self._shutdown_process()
             self.start()
 
@@ -284,6 +336,22 @@ class PreviewClient:
         with self._lock:
             self._closed = True
             self._shutdown_process()
+            self._join_reader()
+
+    def _join_reader(self) -> None:
+        """Stop the current reader thread and wait for it to exit.
+
+        Without this, every ``start()`` (restart, dead-process recovery)
+        leaked the previous reader: it kept polling whichever queue
+        ``self._response_queue`` pointed at, so threads accumulated until
+        Qt aborted on thread destruction.
+        """
+        if self._reader_stop is not None:
+            self._reader_stop.set()
+        reader = self._reader
+        if reader is not None and reader.is_alive() and reader is not threading.current_thread():
+            reader.join(timeout=2.0)
+        self._reader = None
 
     def _shutdown_process(self) -> None:
         if self._request_queue is not None:
@@ -297,8 +365,8 @@ class PreviewClient:
         self._process = None
         self._request_queue = None
 
-    def _read_loop(self) -> None:
-        while not self._closed:
+    def _read_loop(self, stop: threading.Event) -> None:
+        while not stop.is_set() and not self._closed:
             try:
                 assert self._response_queue is not None
                 response = self._response_queue.get(timeout=0.5)

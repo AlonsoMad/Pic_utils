@@ -26,6 +26,7 @@ from PySide6.QtWidgets import QComboBox, QLineEdit, QListView, QPushButton, QVBo
 
 from pic_utils.blocks.api import BlockDef, BlockLoadError
 from pic_utils.blocks.registry import BlockRegistry, ReloadReport
+from pic_utils.ui.widgets.kind_badge import KindBadgeDelegate, kind_hint, kind_label
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -103,6 +104,9 @@ class BlockLibraryModel(QAbstractListModel):
             return definition.description
         if role == ROLE_OUTPUT:
             return definition.output
+        if role == Qt.ItemDataRole.ToolTipRole:
+            kind = definition.output
+            return f"{definition.description}\n{kind_label(kind)} — {kind_hint(kind)}"
         return None
 
     # --- snapshot sync ---------------------------------------------------------
@@ -137,7 +141,9 @@ class BlockLibraryProxy(QSortFilterProxyModel):
 
     def set_category_label(self, label: str | None) -> None:
         self.beginFilterChange()
-        self._category = label
+        # The "—all—" entry (or an empty label) means no category filter;
+        # comparing it as a literal label would hide every block.
+        self._category = label if label and label != _ALL_CATEGORIES else None
         self.endFilterChange()
 
     def filterAcceptsRow(
@@ -183,6 +189,7 @@ class BlockLibraryPanel(QWidget):
         self._view = QListView(self)
         self._view.setModel(self._proxy)
         self._view.setUniformItemSizes(True)
+        self._view.setItemDelegate(KindBadgeDelegate(ROLE_OUTPUT, self._view))
         self._view.activated.connect(self._on_activated)
         self._view.doubleClicked.connect(self._on_activated)
 
@@ -244,6 +251,10 @@ class BlockLibraryPanel(QWidget):
         index = self._category.findText(current)
         self._category.setCurrentIndex(max(index, 0))
         self._category.blockSignals(False)
+        # Signals were blocked during the rebuild, so re-sync the proxy
+        # explicitly: a hot reload can remove the selected category, and the
+        # list must never keep filtering by a label the combo no longer shows.
+        self._proxy.set_category_label(self._category.currentText())
 
     def _on_activated(self, index: QModelIndex) -> None:
         definition = self.block_def(index)

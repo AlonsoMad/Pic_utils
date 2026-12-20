@@ -270,3 +270,42 @@ class TestPanel:
         if callable(add_widget):
             add_widget(panel)
         assert panel.undo_stack().undoLimit() == 100
+
+
+class TestOutputKindRoles:
+    def test_output_role_exposes_block_kind(self, model: PipelineModel) -> None:
+        from pic_utils.blocks.api import OutputKind
+        from pic_utils.ui.lab.pipeline_editor import ROLE_OUTPUT
+
+        def kind_of(step_id: str) -> object:
+            row = model.step_index(step_id)
+            return model.data(model.index(row, 0), ROLE_OUTPUT)
+
+        mask_id = model.add_step("channel_mask")
+        image_id = model.add_step("channel_permute")
+        layers_id = model.add_step("permutation_grid")
+        assert kind_of(mask_id) is OutputKind.MASK
+        assert kind_of(image_id) is OutputKind.IMAGE
+        assert kind_of(layers_id) is OutputKind.LAYERS
+
+    def test_output_role_none_for_unknown_block(self, model: PipelineModel) -> None:
+        from pic_utils.ui.lab.pipeline_editor import ROLE_OUTPUT
+
+        step_id = model.add_step("ghost_block")
+        row = model.step_index(step_id)
+        assert model.data(model.index(row, 0), ROLE_OUTPUT) is None
+
+    def test_tooltip_describes_output_kind(self, model: PipelineModel) -> None:
+        step_id = model.add_step("channel_mask")
+        row = model.step_index(step_id)
+        tooltip = model.data(model.index(row, 0), Qt.ItemDataRole.ToolTipRole)
+        assert "mask" in tooltip and "side input" in tooltip
+
+    def test_view_uses_kind_badge_delegate(self, model: PipelineModel, qtbot: object) -> None:
+        from pic_utils.ui.widgets.kind_badge import KindBadgeDelegate
+
+        panel = PipelineEditorPanel(model)
+        add_widget = getattr(qtbot, "addWidget", None)
+        if callable(add_widget):
+            add_widget(panel)
+        assert isinstance(panel._view.itemDelegate(), KindBadgeDelegate)
