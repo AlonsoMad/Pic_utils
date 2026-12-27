@@ -20,5 +20,6 @@ jobs:
       python-version: "3.12"
       pytest-select: '-m "not slow and not gui"'
       test-deps: pytest-qt
+      audit-ignore: CVE-2026-137940 # pillow 13.0.0 es la última publicada; sin fix upstream aún
       coverage-min: 80
       codeql: true
