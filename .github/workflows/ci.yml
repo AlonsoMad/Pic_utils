@@ -15,10 +15,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: AlonsoMad/pipeline-templates/.github/workflows/python.yml@v1
+    uses: AlonsoMad/pipeline-templates/.github/workflows/ci.yml@v1
     with:
-      python-version: "3.12"
-      pytest-select: '-m "not slow and not gui"'
-      test-deps: pytest-qt
-      coverage-min: 80
+      node-version-file: .nvmrc
       codeql: false
