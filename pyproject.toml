@@ -45,6 +45,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.mypy]
 python_version = "3.12"
+exclude = ["tests"]
 warn_unused_ignores = true
 warn_redundant_casts = true
 no_implicit_optional = true
