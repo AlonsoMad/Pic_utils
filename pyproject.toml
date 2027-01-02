@@ -5,7 +5,7 @@ description = "A laboratory for experimental image art"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy>=2.0,<3",
-    "opencv-python-headless>=4.13,<5",
+    "opencv-python-headless>=4.13,<6",
     "pillow>=11,<14",
     "scikit-image>=0.25,<0.27",
     "scikit-learn>=1.5,<2",
